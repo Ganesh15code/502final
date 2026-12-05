@@ -1,0 +1,13 @@
+.git
+.env*
+.dockerignore
+/mysql_data
+/storage
+/public/assets/uploads
+/tests
+/docs
+/scripts
+*.log
+__pycache__
+*.py[cod]
+.venv

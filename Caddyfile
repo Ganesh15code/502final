@@ -1,0 +1,20 @@
+{
+	auto_https off
+}
+
+:{$PORT:80} {
+	@admin_root path /admin
+	redir @admin_root /admin/ 308
+
+	handle_path /admin/* {
+		root * /app/admin
+		try_files {path} {path}.php {path}/index.php index.php
+		php_server
+	}
+
+	handle {
+		root * /app/public
+		try_files {path} {path}.php {path}/index.php index.php
+		php_server
+	}
+}

@@ -1,0 +1,10 @@
+.env
+.env.*
+!.env.example
+
+/mysql_data/
+
+*.log
+__pycache__/
+*.py[cod]
+.venv/
