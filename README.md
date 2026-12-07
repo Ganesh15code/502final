@@ -12,21 +12,21 @@ Everest Crate is a responsive online store for Nepali and Himalayan tea, spices,
 ## Tech stack
 
 - PHP 8.3 with Apache for local development; PHP 8.4 with FrankenPHP for Vercel
-- MySQL 8 and PDO
-- Docker Compose
-- HTML and mobile-first CSS
+- PostgreSQL 16 locally and Supabase PostgreSQL in production, accessed with PDO
+- Supabase Storage for admin-uploaded product images in production
+- Docker Compose, HTML, and mobile-first CSS
 
 ## Run locally with Docker
 
 Requirements: Docker Desktop (or Docker Engine with Compose) and PowerShell on Windows.
 
-1. Copy the example environment file and replace the example values with unique, long secrets:
+1. Copy the example environment file:
 
    ```powershell
    Copy-Item .env.example .env
    ```
 
-   Keep `.env` and `.env.local` private; both are ignored by Git and excluded from the Docker build context.
+   The example values run the local PostgreSQL service. Replace `DB_PASS` with a unique, long password before starting. Keep `.env` and `.env.local` private; Git ignores them and the Vercel image excludes them.
 
 2. Build and start the services:
 
@@ -35,26 +35,15 @@ Requirements: Docker Desktop (or Docker Engine with Compose) and PowerShell on W
    docker compose ps
    ```
 
-3. Open [http://localhost:8080](http://localhost:8080). MySQL is available only on the Docker network and is not published to a host port.
+3. Open [http://localhost:8080](http://localhost:8080). PostgreSQL is available only on the Docker network and is not published to a host port.
 
-Admin image uploads require a configured Vercel Blob store (`BLOB_READ_WRITE_TOKEN` and `BLOB_PUBLIC_HOST`). The seeded local product images work without Blob credentials.
+On the first database initialization, Compose imports `sql/schema.sql`, `sql/seed.sql`, and `sql/rls.sql`. These scripts are not rerun when the `postgres_data` volume already contains a database. For an existing database, apply the schema changes with a planned migration rather than rerunning the setup files over live data. Any previous database volume is left untouched.
 
-On the first database initialization, Compose imports `sql/schema.sql`, `sql/seed.sql`, `sql/migrations/001_admin_features.sql`, `sql/migrations/002_request_rate_limits.sql`, and `sql/005_sessions.sql`. MySQL initialization scripts do not run again when the data volume already exists. Use the applicable migration or update SQL manually for an existing database; do not remove a data volume unless you intend to erase its contents.
-
-For an already initialized database, apply migrations that were not run yet:
-
-```powershell
-Get-Content .\sql\migrations\002_request_rate_limits.sql | docker compose exec -T db sh -lc 'mysql -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" "$MYSQL_DATABASE"'
-Get-Content .\sql\005_sessions.sql | docker compose exec -T db sh -lc 'mysql -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" "$MYSQL_DATABASE"'
-```
-
-### HTTPS reverse proxy
-
-When TLS terminates at a reverse proxy, set `TRUSTED_PROXY_IPS` in `.env` to the exact IP address(es) from which the web container receives proxy traffic, comma-separated. Configure that proxy to overwrite `X-Forwarded-Proto` with the single value `https` and `X-Forwarded-For` with the single canonical client IP. The application ignores these forwarded values from all unlisted addresses. Leave this setting empty when no trusted TLS proxy is used.
+Seeded product images are served locally. Admin image uploads require a Supabase project URL, a public `product-images` bucket, and a server-side `SUPABASE_SERVICE_ROLE_KEY`; configure these values in `.env` to test uploads locally.
 
 ### Admin account
 
-The seeded admin username is `admin@everestcrate.local`. **There is no usable default password:** the seed contains a bcrypt hash generated from a discarded random value. Set a private password before signing in.
+The seeded admin username is `admin@everestcrate.local`. **There is no usable default password:** the seed includes a bcrypt hash generated from a discarded random value. Set a private password before signing in.
 
 Generate a hash inside the PHP container (replace the example text with a unique password; do not share or commit it):
 
@@ -62,10 +51,10 @@ Generate a hash inside the PHP container (replace the example text with a unique
 docker compose exec web php -r "echo password_hash('Choose-a-long-unique-password', PASSWORD_DEFAULT), PHP_EOL;"
 ```
 
-For a fresh database, replace the hash for the admin row in `sql/seed.sql` before the first database initialization. For an existing database, open the MySQL client:
+Open the database client:
 
 ```powershell
-docker compose exec db sh -lc 'mysql -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" "$MYSQL_DATABASE"'
+docker compose exec db sh -lc 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
 ```
 
 Then update the admin row with the generated hash:
@@ -78,7 +67,7 @@ WHERE email = 'admin@everestcrate.local' AND role = 'admin';
 
 ## Run automated checks
 
-Run the dependency-free PHP CLI checks inside the web container:
+Run the PHP CLI checks inside the web container:
 
 ```powershell
 docker compose exec web php tests/run.php
@@ -88,23 +77,24 @@ See [docs/TEST_CHECKLIST.md](docs/TEST_CHECKLIST.md) for the manual security, fu
 
 ## Security features
 
-- PDO prepared statements, server-side input validation, and HTML output escaping.
+- PDO PostgreSQL prepared statements, server-side input validation, and HTML output escaping.
 - Password hashing and verification, session regeneration, secure session settings, and login throttling.
 - CSRF protection for state-changing forms and role checks for customer/admin pages.
 - Server-calculated order totals and stock checks within a database transaction.
-- MIME-checked, size-limited image uploads with randomized filenames, stored in Vercel Blob in production.
+- MIME-checked, size-limited image uploads with randomized filenames, stored in Supabase Storage.
 - Database-backed sessions with expiry cleanup during normal session garbage collection.
 - Registration and checkout POSTs are limited to 10 attempts per IP per fixed 10-minute window.
+- Row Level Security is enabled for every application table with no public policies; the PHP app uses a direct database connection.
 - Content Security Policy and other browser security headers; PHP errors are logged rather than displayed.
-- `.env` and `.env.local` are excluded from Git and Docker build context. Never put secrets in source files.
+- `.env` and `.env.local` are excluded from Git and Docker build context. Never put secrets in source files or browser code.
 
 ## Vercel deployment
 
-The production image uses FrankenPHP 8.4, Caddy, an external TLS-enabled MySQL database, database-backed sessions, and Vercel Blob for admin image uploads. Local `docker-compose.yml` remains the development environment. See [docs/DEPLOY_VERCEL.md](docs/DEPLOY_VERCEL.md) for database imports, environment variables, deployment, and launch checks.
+The production image uses FrankenPHP 8.4 and Caddy with Supabase PostgreSQL and Supabase Storage. Local `docker-compose.yml` remains the development environment. See [docs/DEPLOY_VERCEL.md](docs/DEPLOY_VERCEL.md) for Supabase setup, environment variables, deployment, and launch checks.
 
 ## Image sources and licences
 
-Seeded product images are served from the local `public/assets/images/products/` folder; admin-uploaded production images are stored in Vercel Blob, not hotlinked from an unrelated image source. Wikimedia Commons image attribution and licence details, when available, are stored in `public/assets/images/products/credits.json` and can be viewed at [/credits.php](http://localhost:8080/credits.php). Some product photos were supplied directly for this project and have no source metadata. Verify that you have permission for commercial use before publishing any image.
+Seeded product images are served from `public/assets/images/products/`; admin-uploaded images are stored in the `product-images` Supabase Storage bucket. Wikimedia Commons image attribution and licence details, when available, are stored in `public/assets/images/products/credits.json` and can be viewed at [/credits.php](http://localhost:8080/credits.php). Some product photos were supplied directly for this project and have no source metadata. Verify that you have permission for commercial use before publishing any image.
 
 To run the optional importer, create a Python virtual environment, install its requirement, then run the script from the project root:
 
@@ -123,11 +113,11 @@ Caddyfile                  Vercel PHP and static-file routing
 Dockerfile.vercel          FrankenPHP production image
 admin/                     Admin dashboard and management pages
 docker/                    Apache virtual host and PHP configuration
-docs/                      Manual test checklist
+docs/                      Deployment guide and manual test checklist
 includes/                  Database, security, cart, shop, and shared templates
 public/                    Public storefront, customer pages, and local assets
 scripts/                   Optional product-image importer
-sql/                       Schema, seed data, image updates, and migrations
+sql/                       PostgreSQL schema, seed data, RLS, and image updates
 tests/                     Dependency-free PHP CLI checks
 vercel.json                Vercel Container Runtime configuration
 ```

@@ -115,14 +115,14 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
 
                     if ($action === 'create') {
                         $saveCategory = $pdo->prepare(
-                            'INSERT INTO categories (name, slug) VALUES (:name, :slug)'
+                            'INSERT INTO categories (name, slug) VALUES (:name, :slug) RETURNING id'
                         );
                         $saveCategory->execute([
                             'name' => $nameInputValue,
                             'slug' => $slug,
                         ]);
                         $savedCategoryId = filter_var(
-                            $pdo->lastInsertId(),
+                            $saveCategory->fetchColumn(),
                             FILTER_VALIDATE_INT,
                             ['options' => ['min_range' => 1]]
                         );
@@ -162,7 +162,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                 admin_rollback($pdo, $action . ' category');
 
                 admin_log_failure($action . ' category', $exception);
-                if (($exception->errorInfo[1] ?? null) === 1062) {
+                if ($exception->getCode() === '23505') {
                     if ($action === 'rename' && is_int($categoryId)) {
                         $renameValues[$categoryId] = $nameInputValue;
                         $renameErrors[$categoryId] = 'A category with that name already exists.';

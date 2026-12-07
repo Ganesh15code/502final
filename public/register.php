@@ -75,7 +75,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                         'role' => 'customer',
                     ]);
                 } catch (PDOException $exception) {
-                    if (($exception->errorInfo[1] ?? null) !== 1062) {
+                    if ($exception->getCode() !== '23505') {
                         throw $exception;
                     }
 

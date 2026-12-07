@@ -123,7 +123,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                 $lockProducts = $pdo->prepare(
                     'SELECT id, name, price, stock
                      FROM products
-                     WHERE is_active = 1
+                     WHERE is_active = TRUE
                        AND id IN (' . implode(', ', $placeholders) . ')
                      ORDER BY id
                      FOR UPDATE'
@@ -160,7 +160,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                 $storedShippingAddress = $fullName . "\n" . $shippingAddress . "\nPhone: " . $phone;
                 $insertOrder = $pdo->prepare(
                     'INSERT INTO orders (user_id, total, status, shipping_address)
-                     VALUES (:user_id, :total, :status, :shipping_address)'
+                     VALUES (:user_id, :total, :status, :shipping_address)
+                     RETURNING id'
                 );
                 $insertOrder->execute([
                     'user_id' => $userId,
@@ -169,7 +170,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                     'shipping_address' => $storedShippingAddress,
                 ]);
                 $orderId = filter_var(
-                    $pdo->lastInsertId(),
+                    $insertOrder->fetchColumn(),
                     FILTER_VALIDATE_INT,
                     ['options' => ['min_range' => 1]]
                 );

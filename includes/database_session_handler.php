@@ -48,9 +48,9 @@ final class DatabaseSessionHandler implements SessionHandlerInterface, SessionUp
         $statement = $this->pdo->prepare(
             'INSERT INTO sessions (id, data, last_activity)
              VALUES (:id, :data, :last_activity)
-             ON DUPLICATE KEY UPDATE
-                data = VALUES(data),
-                last_activity = VALUES(last_activity)'
+             ON CONFLICT (id) DO UPDATE SET
+                data = EXCLUDED.data,
+                last_activity = EXCLUDED.last_activity'
         );
         $statement->bindValue(':id', $id, PDO::PARAM_STR);
         $statement->bindValue(':data', $data, PDO::PARAM_LOB);

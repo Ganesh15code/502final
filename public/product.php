@@ -23,7 +23,7 @@ $findProduct = db()->prepare(
     'SELECT p.id, p.name, p.description, p.price, p.stock, p.image, c.name AS category_name, c.slug AS category_slug
      FROM products p
      JOIN categories c ON c.id = p.category_id
-     WHERE p.id = :id AND p.is_active = 1
+     WHERE p.id = :id AND p.is_active = TRUE
      LIMIT 1'
 );
 $findProduct->execute(['id' => $productId]);

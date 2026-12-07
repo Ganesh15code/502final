@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-require_once __DIR__ . '/blob.php';
+require_once __DIR__ . '/supabase_storage.php';
 
 function product_image_source(mixed $image): string
 {
@@ -13,7 +13,7 @@ function product_image_source(mixed $image): string
 
     $image = trim($image);
 
-    if (is_vercel_blob_public_url($image)) {
+    if (is_supabase_product_image_url($image)) {
         return $image;
     }
 

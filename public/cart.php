@@ -53,7 +53,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             $cartError = 'We could not update your cart. Check the product and quantity, then try again.';
         } else {
             $findProduct = $pdo->prepare(
-                'SELECT id, stock FROM products WHERE id = :id AND is_active = 1 LIMIT 1'
+                'SELECT id, stock FROM products WHERE id = :id AND is_active = TRUE LIMIT 1'
             );
             $findProduct->execute(['id' => $productId]);
             $product = $findProduct->fetch();

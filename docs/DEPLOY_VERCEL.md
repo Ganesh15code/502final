@@ -1,53 +1,51 @@
-# Deploy Everest Crate on Vercel
+# Deploy Everest Crate to Vercel with Supabase
 
-This deployment uses Vercel's Container Runtime with FrankenPHP 8.4 and Caddy. It needs an external MySQL 8 database and a public Vercel Blob store. The regular `docker-compose.yml` remains the local development setup.
+The production image uses Vercel's Container Runtime with FrankenPHP 8.4 and Caddy. It connects to Supabase PostgreSQL and stores admin-uploaded images in Supabase Storage. Local development continues to use `docker-compose.yml` and PostgreSQL 16.
 
-Vercel currently documents Container Runtime as a Beta feature. Function containers have ephemeral filesystems, so the app stores sessions and commerce data in MySQL and uploaded product images in Blob. The admin upload limit is 2 MB; PHP's request-body limit is 4 MB, below the Container Runtime's 4.5 MB request limit.
+Vercel's function filesystem is ephemeral, so the app stores sessions and commerce data in PostgreSQL and uploaded product images in Supabase Storage. Seeded images remain local assets in the container.
 
-## 1. Prepare an external MySQL database
+## 1. Create a Supabase project and database
 
-1. Create a MySQL 8 database and an application user with permission to create and modify tables during import, and normal application read/write permissions afterward.
-2. Enable TLS on the database provider. Use a provider hostname, not a raw IP, so certificate hostname verification works. If the provider requires a custom CA certificate, place the PEM file at `certs/mysql-ca.pem` in the project (the Dockerfile copies it into `/app`) and set `DB_SSL_CA=/app/certs/mysql-ca.pem`. Otherwise leave `DB_SSL_CA` empty; PDO verifies the server certificate using the runtime's trust store.
-3. From a machine allowed to connect to the database, import the schema, seed data, and migrations in this order:
+1. Create a Supabase project and save its database password in a password manager.
+2. In **Project Settings → Database → Connection string**, choose the **Session pooler** connection details or a direct connection supported by your network. Use the host and port shown by Supabase. For the pooler, the username normally includes the project reference, such as `postgres.<project-ref>`.
+3. Keep the database SSL mode set to `require`. Do not put database credentials in Git, project source, or a browser variable.
+4. Open **SQL Editor** and run the contents of these files in this order:
+   1. `sql/schema.sql` — creates all application tables and indexes.
+   2. `sql/seed.sql` — adds the initial admin, four categories, and product catalogue.
+   3. `sql/rls.sql` — enables Row Level Security on every application table without adding public policies.
 
-   ```sh
-   mysql --host=DB_HOST --port=3306 --user=DB_USER --password DB_NAME < sql/schema.sql
-   mysql --host=DB_HOST --port=3306 --user=DB_USER --password DB_NAME < sql/seed.sql
-   mysql --host=DB_HOST --port=3306 --user=DB_USER --password DB_NAME < sql/migrations/001_admin_features.sql
-   mysql --host=DB_HOST --port=3306 --user=DB_USER --password DB_NAME < sql/migrations/002_request_rate_limits.sql
-   mysql --host=DB_HOST --port=3306 --user=DB_USER --password DB_NAME < sql/005_sessions.sql
-   ```
+   The old migration files have been merged into `schema.sql`; there are no separate database migrations to run for a new project.
 
-   Replace the uppercase placeholders with the external database values. `sql/005_sessions.sql` is safe to run after `schema.sql`; it creates the session table if missing.
-4. Configure the provider's network restrictions so only the deployment's permitted network can connect. Do not expose MySQL to the public internet without access controls.
+RLS with no policies blocks access to these tables through Supabase's public `anon` and `authenticated` API roles. The PHP app uses its server-side PostgreSQL connection. The Storage service-role key is used only by PHP and must never be exposed to a browser.
 
-## 2. Create and configure Vercel Blob
+## 2. Create the product image bucket
 
-1. In the Vercel dashboard, create a **public** Blob store and connect it to the project.
-2. Add a read-write token for server-side uploads. Copy it into the `BLOB_READ_WRITE_TOKEN` Production environment variable; do not put it in Git or a Dockerfile.
-3. Set `BLOB_PUBLIC_HOST` to the exact host from a public Blob URL, for example `store-id.public.blob.vercel-storage.com` (hostname only, no scheme or path). The Content-Security-Policy allows only this exact host and `'self'`.
+1. In **Storage**, create a bucket named `product-images`.
+2. Mark it **Public** so product images can be displayed to shoppers. Public access is for reading objects only; do not add anonymous upload or delete policies.
+3. Set the bucket's file-size limit to 2 MB and, if the dashboard allows MIME restrictions, allow only `image/jpeg`, `image/png`, and `image/webp`.
+4. Copy the project URL from **Project Settings → API** and create/copy the server-side `service_role` key. Store both only in Vercel's server environment variables (and in a private local `.env` only when testing uploads).
 
-The code uses Vercel Blob's REST API with the token requested above. Vercel recommends OIDC for many deployments; this project follows the requested read-write-token configuration.
+The application rechecks the uploaded file using `finfo` and image decoding, limits it to 2 MB, and uses a random filename. It uploads through the Storage REST API and saves the public object URL in `products.image`. Replacing or deleting an uploaded image asks Supabase Storage to remove the previous object. The CSP allows images from only that exact Supabase project host, in addition to same-origin images.
 
 ## 3. Set Vercel environment variables
 
-In **Project → Settings → Environment Variables**, set the values for **Production**:
+In **Project → Settings → Environment Variables**, set the following for **Production** (and Preview if required):
 
 | Variable | Value |
 |---|---|
-| `DB_HOST` | External MySQL hostname |
-| `DB_PORT` | Provider's MySQL port, usually `3306` |
-| `DB_NAME` | Database name |
-| `DB_USER` | Restricted application database user |
-| `DB_PASS` | Database password |
-| `DB_SSL` | `true` |
-| `DB_SSL_CA` | Optional path to the provider CA PEM included in the image; otherwise leave empty |
-| `BLOB_READ_WRITE_TOKEN` | Vercel Blob read-write token |
-| `BLOB_PUBLIC_HOST` | Exact public Blob hostname |
+| `DB_HOST` | Supabase database or session-pooler hostname |
+| `DB_PORT` | Port shown for the selected connection |
+| `DB_NAME` | `postgres` for the standard Supabase database |
+| `DB_USER` | Supabase database username, including project reference if shown |
+| `DB_PASS` | The database password |
+| `DB_SSLMODE` | `require` |
+| `DB_EMULATE_PREPARES` | `false` |
+| `SUPABASE_URL` | Project URL, e.g. `https://<project-ref>.supabase.co` |
+| `SUPABASE_SERVICE_ROLE_KEY` | Server-side service-role key; never prefix it with a browser/public variable name |
 | `APP_ENV` | `production` |
 | `APP_URL` | Public HTTPS URL, such as `https://shop.example.com` |
 
-`PORT` is supplied by Vercel and consumed by Caddy; do not set it unless Vercel's project configuration requires it. Never set real credentials in `.env.example`.
+`PORT` is supplied by Vercel and consumed by Caddy; do not set it unless Vercel's project configuration requires it. Never copy real values into `.env.example`.
 
 ## 4. Deploy
 
@@ -60,17 +58,17 @@ vercel link
 vercel --prod
 ```
 
-Alternatively, import the Git repository in the Vercel dashboard and deploy the production branch. The project uses `Dockerfile.vercel`, `Caddyfile`, and `vercel.json`; local development continues to use `Dockerfile` and Compose.
+Alternatively, import the Git repository in the Vercel dashboard and deploy the production branch. Vercel uses `Dockerfile.vercel`, `Caddyfile`, and `vercel.json`; local development continues to use `Dockerfile` and Compose.
 
 ## 5. Change the seeded admin password
 
-Before public launch, create a unique password hash using PHP locally:
+The seed contains a bcrypt hash generated from a discarded random value, so there is no usable default password. Generate a hash with PHP locally:
 
-```sh
+```powershell
 docker compose exec web php -r "echo password_hash('REPLACE_WITH_A_UNIQUE_PASSWORD', PASSWORD_DEFAULT), PHP_EOL;"
 ```
 
-Use the printed hash in a secured MySQL client connected to the external database:
+Paste the printed hash into the Supabase SQL Editor and run:
 
 ```sql
 UPDATE users
@@ -78,11 +76,11 @@ SET password_hash = 'PASTE_THE_HASH_HERE'
 WHERE email = 'admin@everestcrate.local' AND role = 'admin';
 ```
 
-Do not reuse the example password or store a plaintext password in SQL, Git, or Vercel settings.
+Do not store a plaintext password in SQL, Git, or Vercel settings.
 
 ## 6. Logs and redeployment
 
-- View runtime output and errors in the Vercel project **Logs** view. PHP logs are directed to stderr; `display_errors` is disabled.
+- View runtime output and errors in the Vercel project **Logs** view. PHP errors are sent to stderr; `display_errors` is disabled.
 - Redeploy the latest production commit with `vercel --prod`, or use **Deployments → Redeploy** in the dashboard.
 - After changing environment variables, redeploy so the new values are available to the container.
 
@@ -93,13 +91,15 @@ Do not reuse the example password or store a plaintext password in SQL, Git, or 
 | HTTPS works | Public URL uses HTTPS; secure cookies and HSTS are present. | |
 | Login and cart persistence | Sign in and retain the cart across reloads and multiple requests. | |
 | Checkout | A test order completes and is saved with correct stock and total changes. | |
-| Admin image upload | A valid image uploads to Blob and its public URL displays; replacing it removes the previous Blob. | |
-| Admin password | The seeded admin password has been changed. | |
-| Secrets | `.env`, `.env.local`, and production credentials are not committed to Git. | |
-| Security headers | CSP, HSTS, and the other security headers are present; CSP allows only the configured Blob host. | |
-| Database TLS | Database connection succeeds with certificate verification enabled. | |
+| Admin image upload | A valid image uploads to `product-images`, its public URL displays, and replacing it removes the previous object. | |
+| Admin password | The unusable seeded hash has been replaced with a unique password hash. | |
+| Secrets | `.env`, `.env.local`, database credentials, and the service-role key are not committed or exposed to the browser. | |
+| Security headers | CSP and other headers are present; CSP permits only the configured Supabase project host for external images. | |
+| Database access | RLS is enabled on all application tables with no public policies, and the PHP connection works with SSL. | |
 
 ## References
 
 - [Vercel Container Runtime](https://vercel.com/docs/functions/runtimes/container)
-- [Vercel Blob SDK reference and REST-backed operations](https://vercel.com/docs/vercel-blob/using-blob-sdk)
+- [Supabase Storage uploads](https://supabase.com/docs/guides/storage/uploads/standard-uploads)
+- [Supabase Storage access control](https://supabase.com/docs/guides/storage/security/access-control)
+- [Supabase database connection strings](https://supabase.com/docs/guides/database/connecting-to-postgres)

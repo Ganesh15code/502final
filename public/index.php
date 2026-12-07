@@ -15,7 +15,7 @@ $categories = $pdo->query(
 $featuredProducts = $pdo->query(
     'SELECT id, name, price, image
      FROM products
-     WHERE is_active = 1
+     WHERE is_active = TRUE
      ORDER BY created_at DESC, id DESC
      LIMIT 6'
 )->fetchAll();

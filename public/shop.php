@@ -84,7 +84,7 @@ $totalProducts = 0;
 $totalPages = 0;
 
 if ($queryError === null) {
-    $conditions = ['p.is_active = 1'];
+    $conditions = ['p.is_active = TRUE'];
     $parameters = [];
 
     if ($categoryId !== null) {
@@ -93,7 +93,7 @@ if ($queryError === null) {
     }
 
     if ($searchTerm !== '') {
-        $conditions[] = '(p.name LIKE :name_search OR p.description LIKE :description_search)';
+        $conditions[] = '(p.name ILIKE :name_search OR p.description ILIKE :description_search)';
         $searchPattern = '%' . $searchTerm . '%';
         $parameters['name_search'] = $searchPattern;
         $parameters['description_search'] = $searchPattern;

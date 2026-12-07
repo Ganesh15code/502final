@@ -19,7 +19,7 @@ $pendingOrders = (int) $pdo->query(
     "SELECT COUNT(*) FROM orders WHERE status = 'pending'"
 )->fetchColumn();
 $revenueCentsValue = $pdo->query(
-    "SELECT COALESCE(CAST(SUM(total) * 100 AS UNSIGNED), 0)
+    "SELECT CAST(COALESCE(ROUND(SUM(total) * 100), 0) AS BIGINT)
      FROM orders
      WHERE status IN ('paid', 'shipped', 'delivered')"
 )->fetchColumn();

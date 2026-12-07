@@ -1,11 +1,15 @@
 <?php
 declare(strict_types=1);
 
-function database_env(string $name): string
+function database_env(string $name, ?string $default = null): string
 {
     $value = getenv($name);
 
     if ($value === false || $value === '') {
+        if ($default !== null) {
+            return $default;
+        }
+
         throw new RuntimeException("Required environment variable {$name} is not set.");
     }
 
@@ -24,10 +28,10 @@ function db(): PDO
     $database = database_env('DB_NAME');
     $username = database_env('DB_USER');
     $password = database_env('DB_PASS');
-    $portValue = database_env('DB_PORT');
-    $port = filter_var($portValue, FILTER_VALIDATE_INT);
-    $sslEnabled = filter_var(
-        database_env('DB_SSL'),
+    $port = filter_var(database_env('DB_PORT'), FILTER_VALIDATE_INT);
+    $sslMode = strtolower(database_env('DB_SSLMODE', 'require'));
+    $emulatePrepares = filter_var(
+        database_env('DB_EMULATE_PREPARES', 'false'),
         FILTER_VALIDATE_BOOLEAN,
         FILTER_NULL_ON_FAILURE
     );
@@ -36,7 +40,7 @@ function db(): PDO
         throw new RuntimeException('DB_HOST must be a hostname or IPv4 address.');
     }
 
-    if (preg_match('/\A[A-Za-z0-9_]+\z/', $database) !== 1) {
+    if (preg_match('/\A[A-Za-z0-9_-]+\z/', $database) !== 1) {
         throw new RuntimeException('DB_NAME contains unsupported characters.');
     }
 
@@ -44,39 +48,27 @@ function db(): PDO
         throw new RuntimeException('DB_PORT must be an integer from 1 to 65535.');
     }
 
-    if ($sslEnabled === null) {
-        throw new RuntimeException('DB_SSL must be true or false.');
+    if (!in_array($sslMode, ['disable', 'allow', 'prefer', 'require', 'verify-ca', 'verify-full'], true)) {
+        throw new RuntimeException('DB_SSLMODE is not a supported PostgreSQL SSL mode.');
+    }
+
+    if ($emulatePrepares === null) {
+        throw new RuntimeException('DB_EMULATE_PREPARES must be true or false.');
     }
 
     $dsn = sprintf(
-        'mysql:host=%s;port=%d;dbname=%s;charset=utf8mb4',
+        'pgsql:host=%s;port=%d;dbname=%s;sslmode=%s',
         $host,
         $port,
-        $database
+        $database,
+        $sslMode
     );
 
-    $options = [
+    $connection = new PDO($dsn, $username, $password, [
         PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
         PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-        PDO::ATTR_EMULATE_PREPARES => false,
-    ];
-
-    if ($sslEnabled) {
-        $options[PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT] = true;
-        $sslCaPath = getenv('DB_SSL_CA');
-
-        if ($sslCaPath !== false && $sslCaPath !== '') {
-            $resolvedCaPath = realpath($sslCaPath);
-
-            if ($resolvedCaPath === false || !is_readable($resolvedCaPath)) {
-                throw new RuntimeException('DB_SSL_CA must point to a readable CA certificate.');
-            }
-
-            $options[PDO::MYSQL_ATTR_SSL_CA] = $resolvedCaPath;
-        }
-    }
-
-    $connection = new PDO($dsn, $username, $password, $options);
+        PDO::ATTR_EMULATE_PREPARES => $emulatePrepares,
+    ]);
 
     return $connection;
 }

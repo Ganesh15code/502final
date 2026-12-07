@@ -68,7 +68,7 @@ function admin_rollback(PDO $pdo, string $operation): void
 function admin_remove_product_image(mixed $image): void
 {
     if (is_string($image) && filter_var($image, FILTER_VALIDATE_URL) !== false) {
-        vercel_blob_delete_image($image);
+        supabase_storage_delete_image($image);
     }
 }
 

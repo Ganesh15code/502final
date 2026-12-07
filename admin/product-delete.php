@@ -54,8 +54,8 @@ try {
     $oldImageUrl = $product['image'];
 
     if ($hasOrders) {
-        if ((int) $product['is_active'] === 1) {
-            $hideProduct = $pdo->prepare('UPDATE products SET is_active = 0 WHERE id = :id');
+        if (database_boolean_is_true($product['is_active'])) {
+            $hideProduct = $pdo->prepare('UPDATE products SET is_active = FALSE WHERE id = :id');
             $hideProduct->execute(['id' => $productId]);
             admin_log_action($pdo, 'product.hidden', 'product', $productId, [
                 'name' => $product['name'],
@@ -87,7 +87,7 @@ if ($productWasDeleted) {
         admin_remove_product_image($oldImageUrl);
     } catch (Throwable $exception) {
         admin_log_failure('remove deleted product image', $exception);
-        $_SESSION['_admin_error'] = 'The product was deleted, but its image could not be removed from Blob. Check the Vercel logs and Blob store.';
+        $_SESSION['_admin_error'] = 'The product was deleted, but its image could not be removed from Supabase Storage. Check the Vercel logs and Storage bucket.';
     }
 }
 

@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 const SESSION_TIMEOUT_SECONDS = 1800;
 
-require_once __DIR__ . '/blob.php';
+require_once __DIR__ . '/supabase_storage.php';
 
 function trusted_proxy_addresses(): array
 {
@@ -163,6 +163,13 @@ function e(string|int|float|null $value): string
     return htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 }
 
+function database_boolean_is_true(mixed $value): bool
+{
+    return $value === true
+        || $value === 1
+        || (is_string($value) && in_array(strtolower($value), ['1', 't', 'true'], true));
+}
+
 function is_valid_email(mixed $value): bool
 {
     return is_string($value)
@@ -219,7 +226,8 @@ function request_exceeds_rate_limit(PDO $pdo, string $scope): bool
     $increment = $pdo->prepare(
         'INSERT INTO request_rate_limits (scope, ip_address, window_started_at, request_count)
          VALUES (:scope, :ip_address, :window_started_at, 1)
-         ON DUPLICATE KEY UPDATE request_count = LEAST(request_count + 1, 11)'
+         ON CONFLICT (scope, ip_address, window_started_at)
+         DO UPDATE SET request_count = LEAST(request_rate_limits.request_count + 1, 11)'
     );
     $increment->execute([
         'scope' => $scope,
@@ -250,9 +258,9 @@ function send_security_headers(): void
     }
 
     $imageSources = ["'self'"];
-    $blobHost = vercel_blob_public_host();
-    if ($blobHost !== null) {
-        $imageSources[] = 'https://' . $blobHost;
+    $supabaseHost = supabase_project_host();
+    if ($supabaseHost !== null) {
+        $imageSources[] = 'https://' . $supabaseHost;
     }
 
     header(

@@ -119,44 +119,172 @@ $tests = [
         );
         $assertSame(2797, $total, 'Cart totals must use database product prices in cents.');
     },
-    'Vercel Blob image host allowlist' => static function () use ($assertTrue): void {
-        $originalHost = getenv('BLOB_PUBLIC_HOST');
+    'Supabase Storage image host allowlist' => static function () use ($assertTrue): void {
+        $originalUrl = getenv('SUPABASE_URL');
 
         try {
-            putenv('BLOB_PUBLIC_HOST=store-id.public.blob.vercel-storage.com');
+            putenv('SUPABASE_URL=https://test-project.supabase.co');
+            $validImageUrl = 'https://test-project.supabase.co/storage/v1/object/public/product-images/products/'
+                . str_repeat('a', 32) . '.jpg';
             $assertTrue(
-                is_vercel_blob_public_url(
-                    'https://store-id.public.blob.vercel-storage.com/products/item.jpg'
-                ),
-                'The configured public Blob host should be allowed.'
+                is_supabase_product_image_url($validImageUrl),
+                'The configured Supabase project image URL should be allowed.'
             );
             $assertTrue(
-                !is_vercel_blob_public_url(
-                    'https://other-id.public.blob.vercel-storage.com/products/item.jpg'
+                !is_supabase_product_image_url(
+                    'https://other-project.supabase.co/storage/v1/object/public/product-images/products/'
+                    . str_repeat('a', 32) . '.jpg'
                 ),
-                'A different Blob store host must not be allowed.'
+                'A different Supabase project host must not be allowed.'
             );
             $assertTrue(
-                !is_vercel_blob_public_url(
-                    'https://store-id.public.blob.vercel-storage.com.attacker.example/item.jpg'
+                !is_supabase_product_image_url(
+                    'https://test-project.supabase.co.attacker.example/storage/v1/object/public/product-images/products/'
+                    . str_repeat('a', 32) . '.jpg'
                 ),
                 'A hostname suffix controlled by another domain must not be allowed.'
             );
-            $deleteRejected = false;
+            $invalidImageRejected = false;
             try {
-                vercel_blob_delete_image(
-                    'https://other-id.public.blob.vercel-storage.com/products/item.jpg'
+                supabase_storage_delete_image(
+                    'https://test-project.supabase.co/storage/v1/object/public/product-images/not-a-product.jpg'
                 );
             } catch (RuntimeException) {
-                $deleteRejected = true;
+                $invalidImageRejected = true;
             }
-            $assertTrue($deleteRejected, 'A Blob from another host must not be silently skipped during deletion.');
+            $assertTrue($invalidImageRejected, 'An invalid image path on the configured project must be rejected.');
         } finally {
             putenv(
-                $originalHost === false
-                    ? 'BLOB_PUBLIC_HOST'
-                    : 'BLOB_PUBLIC_HOST=' . $originalHost
+                $originalUrl === false
+                    ? 'SUPABASE_URL'
+                    : 'SUPABASE_URL=' . $originalUrl
             );
+        }
+    },
+    'PostgreSQL returned IDs, boolean fields, and JSON writes' => static function () use ($assertTrue): void {
+        $pdo = db();
+        $suffix = bin2hex(random_bytes(6));
+        $pdo->beginTransaction();
+
+        try {
+            $insertCategory = $pdo->prepare(
+                'INSERT INTO categories (name, slug) VALUES (:name, :slug) RETURNING id'
+            );
+            $insertCategory->execute([
+                'name' => 'Test Category ' . $suffix,
+                'slug' => 'test-category-' . $suffix,
+            ]);
+            $categoryId = filter_var(
+                $insertCategory->fetchColumn(),
+                FILTER_VALIDATE_INT,
+                ['options' => ['min_range' => 1]]
+            );
+            $assertTrue($categoryId !== false, 'A PostgreSQL INSERT must return a usable category ID.');
+
+            $insertProduct = $pdo->prepare(
+                'INSERT INTO products
+                    (category_id, name, description, price, stock, is_active)
+                 VALUES (:category_id, :name, :description, :price, :stock, :is_active)
+                 RETURNING id'
+            );
+            $insertProduct->execute([
+                'category_id' => $categoryId,
+                'name' => 'Test Product ' . $suffix,
+                'description' => 'Temporary database test product.',
+                'price' => '1.25',
+                'stock' => 1,
+                'is_active' => 'false',
+            ]);
+            $productId = filter_var(
+                $insertProduct->fetchColumn(),
+                FILTER_VALIDATE_INT,
+                ['options' => ['min_range' => 1]]
+            );
+            $assertTrue($productId !== false, 'A PostgreSQL INSERT must return a usable product ID.');
+
+            $findProduct = $pdo->prepare('SELECT is_active FROM products WHERE id = :id');
+            $findProduct->execute(['id' => $productId]);
+            $assertTrue(
+                !database_boolean_is_true($findProduct->fetchColumn()),
+                'A false PostgreSQL boolean must remain false in application code.'
+            );
+
+            $adminUserId = $pdo->query(
+                "SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1"
+            )->fetchColumn();
+            $insertOrder = $pdo->prepare(
+                'INSERT INTO orders (user_id, total, status, shipping_address)
+                 VALUES (:user_id, :total, :status, :shipping_address)
+                 RETURNING id'
+            );
+            $insertOrder->execute([
+                'user_id' => $adminUserId,
+                'total' => '1.25',
+                'status' => 'pending',
+                'shipping_address' => 'Temporary test address',
+            ]);
+            $orderId = $insertOrder->fetchColumn();
+            $assertTrue(
+                filter_var($orderId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) !== false,
+                'A PostgreSQL order INSERT must return a usable order ID.'
+            );
+
+            $insertLog = $pdo->prepare(
+                'INSERT INTO admin_log (admin_user_id, action, entity_type, details)
+                 VALUES (:admin_user_id, :action, :entity_type, :details)'
+            );
+            $insertLog->execute([
+                'admin_user_id' => $adminUserId,
+                'action' => 'test.' . $suffix,
+                'entity_type' => 'test',
+                'details' => '{"ok":true}',
+            ]);
+        } finally {
+            $pdo->rollBack();
+        }
+    },
+    'PostgreSQL request rate-limit upsert' => static function () use ($assertSame, $assertTrue): void {
+        $originalServer = $_SERVER;
+        $originalVercel = getenv('VERCEL');
+        $pdo = db();
+        $ipAddress = '203.0.113.78';
+        $windowStartedAt = intdiv(time(), 600) * 600;
+
+        try {
+            putenv('VERCEL');
+            $_SERVER = ['REMOTE_ADDR' => $ipAddress];
+            $pdo->prepare(
+                'DELETE FROM request_rate_limits
+                 WHERE scope = :scope AND ip_address = :ip_address AND window_started_at = :window_started_at'
+            )->execute([
+                'scope' => 'registration',
+                'ip_address' => $ipAddress,
+                'window_started_at' => $windowStartedAt,
+            ]);
+
+            for ($attempt = 1; $attempt <= 10; $attempt++) {
+                $assertSame(
+                    false,
+                    request_exceeds_rate_limit($pdo, 'registration'),
+                    'The first ten registration requests should be allowed.'
+                );
+            }
+
+            $assertTrue(
+                request_exceeds_rate_limit($pdo, 'registration'),
+                'The eleventh registration request should be throttled.'
+            );
+        } finally {
+            $pdo->prepare(
+                'DELETE FROM request_rate_limits
+                 WHERE scope = :scope AND ip_address = :ip_address AND window_started_at = :window_started_at'
+            )->execute([
+                'scope' => 'registration',
+                'ip_address' => $ipAddress,
+                'window_started_at' => $windowStartedAt,
+            ]);
+            $_SERVER = $originalServer;
+            putenv($originalVercel === false ? 'VERCEL' : 'VERCEL=' . $originalVercel);
         }
     },
     'database session handler lifecycle' => static function () use ($assertSame, $assertTrue): void {
@@ -165,6 +293,8 @@ $tests = [
         $sessionData = 'everest-session-test';
 
         $assertTrue($handler->write($sessionId, $sessionData), 'Session data should be saved.');
+        $assertTrue($handler->write($sessionId, $sessionData . '-updated'), 'An existing session should update.');
+        $sessionData .= '-updated';
         $assertSame($sessionData, $handler->read($sessionId), 'Saved session data should be readable.');
         $assertTrue($handler->validateId($sessionId), 'A saved session ID should validate.');
         $assertTrue(

@@ -50,7 +50,7 @@ $stock = is_array($existingProduct) ? (string) $existingProduct['stock'] : '0';
 $imageUrl = is_array($existingProduct) && is_string($existingProduct['image'])
     ? $existingProduct['image']
     : null;
-$isActive = !is_array($existingProduct) || (int) $existingProduct['is_active'] === 1;
+$isActive = !is_array($existingProduct) || database_boolean_is_true($existingProduct['is_active']);
 $errors = [];
 $formError = null;
 
@@ -111,7 +111,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             ? filter_var(
                 $stockInput,
                 FILTER_VALIDATE_INT,
-                ['options' => ['min_range' => 0, 'max_range' => 4294967295]]
+                ['options' => ['min_range' => 0, 'max_range' => 2147483647]]
             )
             : false;
         if ($stockValue === false) {
@@ -206,7 +206,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                     && $imageMimeType !== null
                 ) {
                     $fileName = bin2hex(random_bytes(16)) . '.' . $imageExtension;
-                    $newImageUrl = vercel_blob_upload_image(
+                    $newImageUrl = supabase_storage_upload_image(
                         $temporaryImagePath,
                         $fileName,
                         $imageMimeType
@@ -246,7 +246,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                         'price' => $priceForDatabase,
                         'stock' => $stockValue,
                         'image' => $newImageUrl,
-                        'is_active' => $isActive ? 1 : 0,
+                        'is_active' => $isActive ? 'true' : 'false',
                         'id' => $productId,
                     ]);
                     admin_log_action($pdo, 'product.updated', 'product', $productId, [
@@ -260,7 +260,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                         'INSERT INTO products
                             (category_id, name, description, price, stock, image, is_active)
                          VALUES
-                            (:category_id, :name, :description, :price, :stock, :image, :is_active)'
+                            (:category_id, :name, :description, :price, :stock, :image, :is_active)
+                         RETURNING id'
                     );
                     $insertProduct->execute([
                         'category_id' => $categoryValue,
@@ -269,10 +270,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                         'price' => $priceForDatabase,
                         'stock' => $stockValue,
                         'image' => $newImageUrl,
-                        'is_active' => $isActive ? 1 : 0,
+                        'is_active' => $isActive ? 'true' : 'false',
                     ]);
                     $newProductId = filter_var(
-                        $pdo->lastInsertId(),
+                        $insertProduct->fetchColumn(),
                         FILTER_VALIDATE_INT,
                         ['options' => ['min_range' => 1]]
                     );
@@ -323,7 +324,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                     ? 'Product added.'
                     : 'Product updated.';
                 if ($oldImageRemovalFailed) {
-                    $_SESSION['_admin_error'] = 'The product was saved, but its previous image could not be removed from Blob. Check the Vercel logs and Blob store.';
+                    $_SESSION['_admin_error'] = 'The product was saved, but its previous image could not be removed from Supabase Storage. Check the Vercel logs and Storage bucket.';
                 }
                 header('Location: /admin/products.php', true, 303);
                 exit;

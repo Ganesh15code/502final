@@ -57,7 +57,7 @@ require __DIR__ . '/admin_header.php';
                 </thead>
                 <tbody>
                     <?php foreach ($products as $productIndex => $product): ?>
-                        <?php $isActive = (int) $product['is_active'] === 1; ?>
+                        <?php $isActive = database_boolean_is_true($product['is_active']); ?>
                         <tr>
                             <th scope="row" data-label="Product">
                                 <span class="admin-product-summary">

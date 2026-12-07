@@ -32,13 +32,14 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
 
         $pdo = db();
         $attemptSummaryQuery = $pdo->prepare(
-            'SELECT COUNT(*) AS attempt_count,
+            "SELECT COUNT(*) AS attempt_count,
                     COALESCE(
-                        MAX(attempted_at) >= DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 15 MINUTE),
+                        CASE WHEN MAX(attempted_at) >= CURRENT_TIMESTAMP - INTERVAL '15 minutes'
+                            THEN 1 ELSE 0 END,
                         0
                     ) AS latest_attempt_is_recent
              FROM login_attempts
-             WHERE email = :email AND ip_address = :ip_address'
+             WHERE email = :email AND ip_address = :ip_address"
         );
         $attemptSummaryQuery->execute([
             'email' => $normalizedEmail,
@@ -54,10 +55,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             $clearExpiredAttempts = $pdo->prepare(
                 $attemptCount >= 5
                     ? 'DELETE FROM login_attempts WHERE email = :email AND ip_address = :ip_address'
-                    : 'DELETE FROM login_attempts
+                    : "DELETE FROM login_attempts
                        WHERE email = :email
                          AND ip_address = :ip_address
-                         AND attempted_at < DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 15 MINUTE)'
+                         AND attempted_at < CURRENT_TIMESTAMP - INTERVAL '15 minutes'"
             );
             $clearExpiredAttempts->execute([
                 'email' => $normalizedEmail,

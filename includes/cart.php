@@ -80,7 +80,7 @@ function load_cart_products(PDO $pdo, array $cart): array
     $statement = $pdo->prepare(
         'SELECT id, name, price, stock, image
          FROM products
-         WHERE is_active = 1
+         WHERE is_active = TRUE
            AND id IN (' . implode(', ', $placeholders) . ')'
     );
 
